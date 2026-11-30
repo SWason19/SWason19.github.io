@@ -1,0 +1,104 @@
+  const $ = id => document.getElementById(id);
+  const isWall = (x, y) => !map[Math.floor(y)] || map[Math.floor(y)][Math.floor(x)] !== '.';
+  function reset() {
+    player = { x: startPos.x, y: startPos.y, angle: startPos.angle, health: 100, ammo: 24, cooldown: 0, hurt: 0 };
+    enemies = [ {x:9.4,y:2.4,hp:2}, {x:11.2,y:5.2,hp:2}, {x:6.1,y:8.5,hp:2}, {x:2.7,y:9.3,hp:2}, {x:10.5,y:9.3,hp:2} ];
+    pickups = [ {x:4.6,y:1.7,type:'ammo',taken:false}, {x:1.7,y:7.1,type:'health',taken:false}, {x:8.4,y:10.1,type:'ammo',taken:false} ];
+    won = lost = false; syncHud();
+  }
+  function syncHud() { $('health').textContent = Math.max(0, Math.ceil(player.health)); $('ammo').textContent = player.ammo; $('kills').textContent = `${5 - enemies.filter(e => e.hp > 0).length}/5`; }
+  function cast(angle) {
+    const step = 0.035, dx = Math.cos(angle), dy = Math.sin(angle); let d = step;
+    while (d < 24) { const x = player.x + dx * d, y = player.y + dy * d; if (isWall(x, y)) return { d, x, y }; d += step; }
+    return { d: 24, x: player.x + dx * 24, y: player.y + dy * 24 };
+  }
+  function shoot() {
+    if (!running || player.cooldown > 0 || player.ammo <= 0) return;
+    player.ammo--; player.cooldown = .34; shotFlash = .12;
+    let target = null, best = 1.0;
+    for (const e of enemies) if (e.hp > 0) {
+      const dx = e.x - player.x, dy = e.y - player.y, dist = Math.hypot(dx, dy);
+      const diff = Math.atan2(Math.sin(Math.atan2(dy,dx)-player.angle), Math.cos(Math.atan2(dy,dx)-player.angle));
+      if (Math.abs(diff) < .13 && dist < best && cast(player.angle + diff).d + .18 >= dist) { target = e; best = dist; }
+    }
+    if (target) target.hp--;
+    syncHud();
+  }
+  function render() {
+    ctx.fillStyle = '#191a20'; ctx.fillRect(0, 0, W, H/2);
+    ctx.fillStyle = '#342b28'; ctx.fillRect(0, H/2, W, H/2);
+    const sky = ctx.createLinearGradient(0,0,0,H/2); sky.addColorStop(0,'#171c28'); sky.addColorStop(1,'#4b302d'); ctx.fillStyle=sky; ctx.fillRect(0,0,W,H/2);
+    depth = new Float32Array(W);
+    for (let x=0; x<W; x++) {
+      const angle = player.angle + Math.atan((2*x/W-1)*Math.tan(FOV/2));
+      const hit = cast(angle), corrected = Math.max(.08, hit.d * Math.cos(angle-player.angle)); depth[x]=corrected;
+      const wallH = Math.min(H*1.6, H/corrected), top=(H-wallH)/2;
+      const side = (Math.floor(hit.x*2)+Math.floor(hit.y*2))%2;
+      const shade = Math.max(24, 190 - corrected*20 - side*22);
+      ctx.fillStyle = `rgb(${shade},${Math.floor(shade*.72)},${Math.floor(shade*.62)})`; ctx.fillRect(x,top,1,wallH);
+      ctx.fillStyle = `rgba(0,0,0,${Math.min(.55,corrected/25)})`; ctx.fillRect(x,top,1,wallH);
+    }
+    const sprites = [];
+    for (const e of enemies) if (e.hp>0) sprites.push({ ...e, kind:'enemy', dist:Math.hypot(e.x-player.x,e.y-player.y) });
+    for (const p of pickups) if (!p.taken) sprites.push({ ...p, kind:p.type, dist:Math.hypot(p.x-player.x,p.y-player.y) });
+    const exit = {x:12.2,y:10.4,kind:'exit',dist:Math.hypot(12.2-player.x,10.4-player.y)}; sprites.push(exit);
+    sprites.sort((a,b)=>b.dist-a.dist);
+    for (const s of sprites) {
+      const a = Math.atan2(s.y-player.y,s.x-player.x), diff=Math.atan2(Math.sin(a-player.angle),Math.cos(a-player.angle));
+      if (Math.abs(diff)>FOV*.8) continue;
+      const sx=W/2 + Math.tan(diff)/Math.tan(FOV/2)*W/2, d=s.dist*Math.cos(diff), size=Math.min(H*1.25,H/Math.max(.3,d)*(.8));
+      const x0=Math.floor(sx-size*.32), x1=Math.ceil(sx+size*.32), top=H/2-size*.48;
+      if (x1<0||x0>=W||d<.1) continue;
+      let visible=false; for(let x=Math.max(0,x0);x<Math.min(W,x1);x+=3) if(d<depth[x]) {visible=true;break;} if(!visible) continue;
+      ctx.save(); ctx.translate(sx,top);
+      if(s.kind==='enemy') {
+        const h=size*.86,w=size*.57;
+        ctx.fillStyle='#151416'; ctx.fillRect(-w*.5,h*.42,w,h*.55);
+        ctx.fillStyle='#6d2624'; ctx.fillRect(-w*.5,h*.12,w,h*.42);
+        ctx.fillStyle='#ad4234'; ctx.fillRect(-w*.37,h*.12,w*.74,h*.28);
+        ctx.fillStyle='#d9b28b'; ctx.fillRect(-w*.34,0,w*.68,h*.17);
+        ctx.fillStyle='#ffdd62'; ctx.fillRect(-w*.24,h*.065,w*.12,h*.035); ctx.fillRect(w*.12,h*.065,w*.12,h*.035);
+        ctx.fillStyle='#38201b'; ctx.fillRect(-w*.24,h*.14,w*.48,h*.04);
+        ctx.fillStyle='#222'; ctx.fillRect(-w*.46,h*.94,w*.34,h*.18); ctx.fillRect(w*.12,h*.94,w*.34,h*.18);
+        ctx.fillStyle='#fff'; ctx.font=`bold ${Math.max(9,size*.08)}px monospace`; ctx.textAlign='center'; ctx.fillText('♥'.repeat(Math.max(0,s.hp)),0,-5);
+      } else if(s.kind==='ammo'||s.kind==='health') {
+        ctx.fillStyle=s.kind==='ammo'?'#d59e32':'#3cba77'; ctx.fillRect(-size*.19,0,size*.38,size*.35);
+        ctx.fillStyle='#f5e8b9'; ctx.font=`bold ${Math.max(12,size*.2)}px Arial`; ctx.textAlign='center'; ctx.fillText(s.kind==='ammo'?'A':'+',0,size*.26);
+      } else {
+        ctx.fillStyle=enemies.some(e=>e.hp>0)?'#4d5732':'#3bdb70'; ctx.fillRect(-size*.24,0,size*.48,size*.72);
+        ctx.fillStyle='#b8f58a'; ctx.fillRect(-size*.14,size*.1,size*.28,size*.5);
+      }
+      ctx.restore();
+    }
+    // Minimal weapon silhouette and center reticle.
+    ctx.fillStyle='#15171a'; ctx.beginPath(); ctx.moveTo(W*.40,H); ctx.lineTo(W*.43,H*.83); ctx.lineTo(W*.57,H*.83); ctx.lineTo(W*.60,H); ctx.fill();
+    ctx.fillStyle='#555b60'; ctx.fillRect(W*.465,H*.78,W*.07,H*.16); ctx.fillStyle='#92999c'; ctx.fillRect(W*.485,H*.75,W*.03,H*.16);
+    ctx.strokeStyle=shotFlash>0?'#ffe08a':'#f2e4cd'; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(W/2-7,H/2);ctx.lineTo(W/2-2,H/2);ctx.moveTo(W/2+2,H/2);ctx.lineTo(W/2+7,H/2);ctx.moveTo(W/2,H/2-7);ctx.lineTo(W/2,H/2-2);ctx.moveTo(W/2,H/2+2);ctx.lineTo(W/2,H/2+7);ctx.stroke();
+    if(shotFlash>0){ctx.fillStyle='#ffe78a99';ctx.beginPath();ctx.moveTo(W*.5,H*.79);ctx.lineTo(W*.47,H*.62);ctx.lineTo(W*.5,H*.66);ctx.lineTo(W*.53,H*.62);ctx.fill();}
+    if(damageFlash>0){ctx.fillStyle=`rgba(210,20,20,${damageFlash*.35})`;ctx.fillRect(0,0,W,H);}
+  }
+  function update(dt) {
+    if(!running)return;
+    player.cooldown=Math.max(0,player.cooldown-dt); shotFlash=Math.max(0,shotFlash-dt); damageFlash=Math.max(0,damageFlash-dt);
+    let forward=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0), side=(keys.KeyD?1:0)-(keys.KeyA?1:0);
+    if(keys.ArrowLeft)player.angle-=dt*2.3; if(keys.ArrowRight)player.angle+=dt*2.3;
+    const speed=dt*2.7, dx=(Math.cos(player.angle)*forward+Math.cos(player.angle+Math.PI/2)*side)*speed, dy=(Math.sin(player.angle)*forward+Math.sin(player.angle+Math.PI/2)*side)*speed;
+    if(!isWall(player.x+dx+.17*Math.sign(dx),player.y))player.x+=dx;
+    if(!isWall(player.x,player.y+dy+.17*Math.sign(dy)))player.y+=dy;
+    for(const p of pickups) if(!p.taken&&Math.hypot(p.x-player.x,p.y-player.y)<.5){p.taken=true;if(p.type==='health')player.health=Math.min(100,player.health+35);else player.ammo+=12;syncHud();}
+    for(const e of enemies) if(e.hp>0){const d=Math.hypot(player.x-e.x,player.y-e.y); if(d>0.7){const vx=(player.x-e.x)/d*dt*.45,vy=(player.y-e.y)/d*dt*.45;if(!isWall(e.x+vx,e.y))e.x+=vx;if(!isWall(e.x,e.y+vy))e.y+=vy;}else {player.hurt=(player.hurt||0)-dt;if(player.hurt<=0){player.health-=9;player.hurt=.75;damageFlash=.3;syncHud();}} }
+    if(player.health<=0){lost=true;finish('You were overrun','The outpost is still crawling with hostiles. Give it another shot?');}
+    if(enemies.every(e=>e.hp<=0)&&Math.hypot(player.x-12.2,player.y-10.4)<.7){won=true;finish('Outpost cleared','Nice work, marine. The exit is secure.');}
+  }
+  function finish(title,copy){running=false;document.exitPointerLock?.();$('message-title').textContent=title;$('message-copy').textContent=copy;$('start').textContent='Play again';$('overlay').hidden=false;}
+  function loop(t){const dt=Math.min(.05,(t-last)/1000||0);last=t;update(dt);render();requestAnimationFrame(loop);}
+  $('start').addEventListener('click',()=>{reset();running=true;$('overlay').hidden=true;last=performance.now();canvas.requestPointerLock?.();});
+  canvas.addEventListener('click',()=>{if(!running)return;canvas.requestPointerLock?.();shoot();});
+  document.addEventListener('mousemove',e=>{if(running&&document.pointerLockElement===canvas)player.angle+=e.movementX*.0025;});
+  document.addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='Space'){e.preventDefault();shoot();}});
+  document.addEventListener('keyup',e=>{keys[e.code]=false;});
+  reset();render();requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
