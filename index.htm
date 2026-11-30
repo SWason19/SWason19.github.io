@@ -1,104 +1,99 @@
-  const $ = id => document.getElementById(id);
-  const isWall = (x, y) => !map[Math.floor(y)] || map[Math.floor(y)][Math.floor(x)] !== '.';
-  function reset() {
-    player = { x: startPos.x, y: startPos.y, angle: startPos.angle, health: 100, ammo: 24, cooldown: 0, hurt: 0 };
-    enemies = [ {x:9.4,y:2.4,hp:2}, {x:11.2,y:5.2,hp:2}, {x:6.1,y:8.5,hp:2}, {x:2.7,y:9.3,hp:2}, {x:10.5,y:9.3,hp:2} ];
-    pickups = [ {x:4.6,y:1.7,type:'ammo',taken:false}, {x:1.7,y:7.1,type:'health',taken:false}, {x:8.4,y:10.1,type:'ammo',taken:false} ];
-    won = lost = false; syncHud();
-  }
-  function syncHud() { $('health').textContent = Math.max(0, Math.ceil(player.health)); $('ammo').textContent = player.ammo; $('kills').textContent = `${5 - enemies.filter(e => e.hp > 0).length}/5`; }
-  function cast(angle) {
-    const step = 0.035, dx = Math.cos(angle), dy = Math.sin(angle); let d = step;
-    while (d < 24) { const x = player.x + dx * d, y = player.y + dy * d; if (isWall(x, y)) return { d, x, y }; d += step; }
-    return { d: 24, x: player.x + dx * 24, y: player.y + dy * 24 };
-  }
-  function shoot() {
-    if (!running || player.cooldown > 0 || player.ammo <= 0) return;
-    player.ammo--; player.cooldown = .34; shotFlash = .12;
-    let target = null, best = 1.0;
-    for (const e of enemies) if (e.hp > 0) {
-      const dx = e.x - player.x, dy = e.y - player.y, dist = Math.hypot(dx, dy);
-      const diff = Math.atan2(Math.sin(Math.atan2(dy,dx)-player.angle), Math.cos(Math.atan2(dy,dx)-player.angle));
-      if (Math.abs(diff) < .13 && dist < best && cast(player.angle + diff).d + .18 >= dist) { target = e; best = dist; }
-    }
-    if (target) target.hp--;
-    syncHud();
-  }
-  function render() {
-    ctx.fillStyle = '#191a20'; ctx.fillRect(0, 0, W, H/2);
-    ctx.fillStyle = '#342b28'; ctx.fillRect(0, H/2, W, H/2);
-    const sky = ctx.createLinearGradient(0,0,0,H/2); sky.addColorStop(0,'#171c28'); sky.addColorStop(1,'#4b302d'); ctx.fillStyle=sky; ctx.fillRect(0,0,W,H/2);
-    depth = new Float32Array(W);
-    for (let x=0; x<W; x++) {
-      const angle = player.angle + Math.atan((2*x/W-1)*Math.tan(FOV/2));
-      const hit = cast(angle), corrected = Math.max(.08, hit.d * Math.cos(angle-player.angle)); depth[x]=corrected;
-      const wallH = Math.min(H*1.6, H/corrected), top=(H-wallH)/2;
-      const side = (Math.floor(hit.x*2)+Math.floor(hit.y*2))%2;
-      const shade = Math.max(24, 190 - corrected*20 - side*22);
-      ctx.fillStyle = `rgb(${shade},${Math.floor(shade*.72)},${Math.floor(shade*.62)})`; ctx.fillRect(x,top,1,wallH);
-      ctx.fillStyle = `rgba(0,0,0,${Math.min(.55,corrected/25)})`; ctx.fillRect(x,top,1,wallH);
-    }
-    const sprites = [];
-    for (const e of enemies) if (e.hp>0) sprites.push({ ...e, kind:'enemy', dist:Math.hypot(e.x-player.x,e.y-player.y) });
-    for (const p of pickups) if (!p.taken) sprites.push({ ...p, kind:p.type, dist:Math.hypot(p.x-player.x,p.y-player.y) });
-    const exit = {x:12.2,y:10.4,kind:'exit',dist:Math.hypot(12.2-player.x,10.4-player.y)}; sprites.push(exit);
-    sprites.sort((a,b)=>b.dist-a.dist);
-    for (const s of sprites) {
-      const a = Math.atan2(s.y-player.y,s.x-player.x), diff=Math.atan2(Math.sin(a-player.angle),Math.cos(a-player.angle));
-      if (Math.abs(diff)>FOV*.8) continue;
-      const sx=W/2 + Math.tan(diff)/Math.tan(FOV/2)*W/2, d=s.dist*Math.cos(diff), size=Math.min(H*1.25,H/Math.max(.3,d)*(.8));
-      const x0=Math.floor(sx-size*.32), x1=Math.ceil(sx+size*.32), top=H/2-size*.48;
-      if (x1<0||x0>=W||d<.1) continue;
-      let visible=false; for(let x=Math.max(0,x0);x<Math.min(W,x1);x+=3) if(d<depth[x]) {visible=true;break;} if(!visible) continue;
-      ctx.save(); ctx.translate(sx,top);
-      if(s.kind==='enemy') {
-        const h=size*.86,w=size*.57;
-        ctx.fillStyle='#151416'; ctx.fillRect(-w*.5,h*.42,w,h*.55);
-        ctx.fillStyle='#6d2624'; ctx.fillRect(-w*.5,h*.12,w,h*.42);
-        ctx.fillStyle='#ad4234'; ctx.fillRect(-w*.37,h*.12,w*.74,h*.28);
-        ctx.fillStyle='#d9b28b'; ctx.fillRect(-w*.34,0,w*.68,h*.17);
-        ctx.fillStyle='#ffdd62'; ctx.fillRect(-w*.24,h*.065,w*.12,h*.035); ctx.fillRect(w*.12,h*.065,w*.12,h*.035);
-        ctx.fillStyle='#38201b'; ctx.fillRect(-w*.24,h*.14,w*.48,h*.04);
-        ctx.fillStyle='#222'; ctx.fillRect(-w*.46,h*.94,w*.34,h*.18); ctx.fillRect(w*.12,h*.94,w*.34,h*.18);
-        ctx.fillStyle='#fff'; ctx.font=`bold ${Math.max(9,size*.08)}px monospace`; ctx.textAlign='center'; ctx.fillText('♥'.repeat(Math.max(0,s.hp)),0,-5);
-      } else if(s.kind==='ammo'||s.kind==='health') {
-        ctx.fillStyle=s.kind==='ammo'?'#d59e32':'#3cba77'; ctx.fillRect(-size*.19,0,size*.38,size*.35);
-        ctx.fillStyle='#f5e8b9'; ctx.font=`bold ${Math.max(12,size*.2)}px Arial`; ctx.textAlign='center'; ctx.fillText(s.kind==='ammo'?'A':'+',0,size*.26);
-      } else {
-        ctx.fillStyle=enemies.some(e=>e.hp>0)?'#4d5732':'#3bdb70'; ctx.fillRect(-size*.24,0,size*.48,size*.72);
-        ctx.fillStyle='#b8f58a'; ctx.fillRect(-size*.14,size*.1,size*.28,size*.5);
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11100f">
+  <meta name="description" content="Play the Freedoom campaign in your browser, powered by the open-source Doom engine.">
+  <title>DOOM // JavaScript Game</title>
+  <style>
+    :root { color-scheme: dark; --bg:#100f0e; --panel:#1a1917; --line:#3a3530; --text:#f5f1e8; --muted:#aaa39a; --red:#e84b32; --gold:#e4b35b; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; color:var(--text); background:radial-gradient(ellipse at 50% -20%,#38221b 0,transparent 48%),var(--bg); font:15px/1.5 Arial,Helvetica,sans-serif; }
+    a { color:inherit; }
+    .topbar { max-width:1260px; margin:auto; padding:22px 28px; display:flex; justify-content:space-between; align-items:center; }
+    .brand { text-decoration:none; font-size:.83rem; font-weight:900; letter-spacing:.18em; }
+    .back { color:#d0c9be; text-decoration:none; font-size:.9rem; }
+    .back:hover,.links a:hover { color:var(--gold); }
+    main { width:min(1160px,calc(100% - 36px)); margin:26px auto 70px; }
+    .intro { display:flex; align-items:end; justify-content:space-between; gap:24px; margin:0 0 20px; }
+    .kicker { margin:0 0 5px; color:var(--gold); font-size:.7rem; font-weight:800; letter-spacing:.2em; text-transform:uppercase; }
+    h1 { margin:0; color:#fff5e7; font:900 clamp(2.6rem,8vw,5.3rem)/.92 Impact,'Arial Narrow',sans-serif; letter-spacing:.045em; text-shadow:3px 4px 0 #8f281f; }
+    .dek { max-width:400px; margin:0 0 2px; color:#c3bcb2; }
+    .deck { padding:10px; background:linear-gradient(135deg,#3b3430,#191816 50%); border:1px solid #514940; box-shadow:0 24px 80px #0009; }
+    .screen { position:relative; overflow:hidden; background:#050505; }
+    iframe { display:block; width:100%; height:min(70vh,700px); min-height:420px; border:0; background:#050505; }
+    .screen-foot { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 14px 2px; color:#aaa39a; font-size:.78rem; }
+    .screen-foot strong { color:#e9dfcf; font-weight:700; }
+    button { border:1px solid #6d5141; border-radius:2px; padding:9px 13px; background:#29231f; color:#f8ead8; font:700 .77rem Arial,sans-serif; letter-spacing:.06em; text-transform:uppercase; cursor:pointer; }
+    button:hover { border-color:var(--gold); background:#3a2a20; }
+    .utility { display:grid; grid-template-columns:1.15fr 1fr; gap:14px; margin-top:16px; }
+    .card { padding:17px 19px; background:var(--panel); border:1px solid #312c27; }
+    .card h2 { margin:0 0 7px; color:var(--gold); font-size:.75rem; letter-spacing:.13em; text-transform:uppercase; }
+    .card p { margin:0; color:#bdb6ac; font-size:.88rem; }
+    .audio-row { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+    .audio-title { color:#f4eee4!important; font-weight:700; }
+    .audio-note { display:block; margin-top:3px; color:#a9a197; font-size:.76rem; }
+    .links { display:flex; flex-wrap:wrap; gap:18px; margin-top:12px; font-size:.82rem; }
+    .links a { color:#d7c4a5; }
+    @media(max-width:720px) { .topbar{padding:17px 18px} main{width:calc(100% - 20px);margin-top:15px} .intro{display:block} .dek{margin-top:12px} .deck{padding:5px} iframe{height:62vh;min-height:340px} .screen-foot{align-items:flex-start;font-size:.72rem} .utility{grid-template-columns:1fr} }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="index.html">SWASON19.GITHUB.IO</a>
+    <a class="back" href="index.html">← Back to projects</a>
+  </header>
+  <main>
+    <section class="intro">
+      <div><p class="kicker">JavaScript Game · WebAssembly</p><h1>DOOM</h1></div>
+      <p class="dek">Drop into the original-style FPS in your browser. This page runs the open-source engine with the freely licensed Freedoom campaign.</p>
+    </section>
+    <section class="deck" aria-label="Doom game">
+      <div class="screen">
+        <iframe id="doom-frame" src="https://themagicalkarp.github.io/wasmdoom/wad/freedoom1" title="Freedoom Phase 1 browser game" allow="autoplay; fullscreen; gamepad; pointer-lock" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+      </div>
+      <div class="screen-foot"><span><strong>CAMPAIGN:</strong> Freedoom · Phase 1</span><button id="fullscreen" type="button">⛶ Fullscreen</button></div>
+    </section>
+    <section class="utility">
+      <div class="card">
+        <h2>Soundtrack</h2>
+        <div class="audio-row"><div><p class="audio-title">Limp Bizkit — Break Stuff (Clean)</p><span class="audio-note" id="audio-status">Low volume · press play if your browser blocks autoplay</span></div><button id="music-button" type="button">▶ Play · 12%</button></div>
+        <audio id="soundtrack" src="break-stuff-clean.mp3" loop preload="auto" autoplay></audio>
+      </div>
+      <div class="card">
+        <h2>Controls</h2>
+        <p>Click inside the game to focus. Use <b>WASD</b> or arrow keys to move, <b>Ctrl</b> to fire, and <b>Space</b> to use doors. Press <b>Esc</b> to release the mouse.</p>
+        <div class="links"><a href="https://themagicalkarp.github.io/wasmdoom/wad/freedoom1" target="_blank" rel="noopener">Open game in a new tab ↗</a><a href="DOOM-master-source.zip" download>Download provided Doom source (GPL-2.0) ↓</a></div>
+      </div>
+    </section>
+  </main>
+  <script>
+    const gameFrame = document.getElementById('doom-frame');
+    const music = document.getElementById('soundtrack');
+    const musicButton = document.getElementById('music-button');
+    const audioStatus = document.getElementById('audio-status');
+    const volume = 0.12;
+    music.volume = volume;
+    async function startMusic() {
+      music.volume = volume;
+      try {
+        await music.play();
+        musicButton.textContent = '❚❚ Pause · 12%';
+        audioStatus.textContent = 'Playing quietly';
+      } catch {
+        audioStatus.textContent = 'Autoplay was blocked — press the button to start';
       }
-      ctx.restore();
     }
-    // Minimal weapon silhouette and center reticle.
-    ctx.fillStyle='#15171a'; ctx.beginPath(); ctx.moveTo(W*.40,H); ctx.lineTo(W*.43,H*.83); ctx.lineTo(W*.57,H*.83); ctx.lineTo(W*.60,H); ctx.fill();
-    ctx.fillStyle='#555b60'; ctx.fillRect(W*.465,H*.78,W*.07,H*.16); ctx.fillStyle='#92999c'; ctx.fillRect(W*.485,H*.75,W*.03,H*.16);
-    ctx.strokeStyle=shotFlash>0?'#ffe08a':'#f2e4cd'; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(W/2-7,H/2);ctx.lineTo(W/2-2,H/2);ctx.moveTo(W/2+2,H/2);ctx.lineTo(W/2+7,H/2);ctx.moveTo(W/2,H/2-7);ctx.lineTo(W/2,H/2-2);ctx.moveTo(W/2,H/2+2);ctx.lineTo(W/2,H/2+7);ctx.stroke();
-    if(shotFlash>0){ctx.fillStyle='#ffe78a99';ctx.beginPath();ctx.moveTo(W*.5,H*.79);ctx.lineTo(W*.47,H*.62);ctx.lineTo(W*.5,H*.66);ctx.lineTo(W*.53,H*.62);ctx.fill();}
-    if(damageFlash>0){ctx.fillStyle=`rgba(210,20,20,${damageFlash*.35})`;ctx.fillRect(0,0,W,H);}
-  }
-  function update(dt) {
-    if(!running)return;
-    player.cooldown=Math.max(0,player.cooldown-dt); shotFlash=Math.max(0,shotFlash-dt); damageFlash=Math.max(0,damageFlash-dt);
-    let forward=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0), side=(keys.KeyD?1:0)-(keys.KeyA?1:0);
-    if(keys.ArrowLeft)player.angle-=dt*2.3; if(keys.ArrowRight)player.angle+=dt*2.3;
-    const speed=dt*2.7, dx=(Math.cos(player.angle)*forward+Math.cos(player.angle+Math.PI/2)*side)*speed, dy=(Math.sin(player.angle)*forward+Math.sin(player.angle+Math.PI/2)*side)*speed;
-    if(!isWall(player.x+dx+.17*Math.sign(dx),player.y))player.x+=dx;
-    if(!isWall(player.x,player.y+dy+.17*Math.sign(dy)))player.y+=dy;
-    for(const p of pickups) if(!p.taken&&Math.hypot(p.x-player.x,p.y-player.y)<.5){p.taken=true;if(p.type==='health')player.health=Math.min(100,player.health+35);else player.ammo+=12;syncHud();}
-    for(const e of enemies) if(e.hp>0){const d=Math.hypot(player.x-e.x,player.y-e.y); if(d>0.7){const vx=(player.x-e.x)/d*dt*.45,vy=(player.y-e.y)/d*dt*.45;if(!isWall(e.x+vx,e.y))e.x+=vx;if(!isWall(e.x,e.y+vy))e.y+=vy;}else {player.hurt=(player.hurt||0)-dt;if(player.hurt<=0){player.health-=9;player.hurt=.75;damageFlash=.3;syncHud();}} }
-    if(player.health<=0){lost=true;finish('You were overrun','The outpost is still crawling with hostiles. Give it another shot?');}
-    if(enemies.every(e=>e.hp<=0)&&Math.hypot(player.x-12.2,player.y-10.4)<.7){won=true;finish('Outpost cleared','Nice work, marine. The exit is secure.');}
-  }
-  function finish(title,copy){running=false;document.exitPointerLock?.();$('message-title').textContent=title;$('message-copy').textContent=copy;$('start').textContent='Play again';$('overlay').hidden=false;}
-  function loop(t){const dt=Math.min(.05,(t-last)/1000||0);last=t;update(dt);render();requestAnimationFrame(loop);}
-  $('start').addEventListener('click',()=>{reset();running=true;$('overlay').hidden=true;last=performance.now();canvas.requestPointerLock?.();});
-  canvas.addEventListener('click',()=>{if(!running)return;canvas.requestPointerLock?.();shoot();});
-  document.addEventListener('mousemove',e=>{if(running&&document.pointerLockElement===canvas)player.angle+=e.movementX*.0025;});
-  document.addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='Space'){e.preventDefault();shoot();}});
-  document.addEventListener('keyup',e=>{keys[e.code]=false;});
-  reset();render();requestAnimationFrame(loop);
-})();
-</script>
+    musicButton.addEventListener('click', async () => {
+      if (music.paused) await startMusic();
+      else { music.pause(); musicButton.textContent = '▶ Play · 12%'; audioStatus.textContent = 'Paused'; }
+    });
+    document.getElementById('fullscreen').addEventListener('click', () => {
+      if (gameFrame.requestFullscreen) gameFrame.requestFullscreen();
+      else window.open(gameFrame.src, '_blank', 'noopener');
+    });
+    startMusic();
+  </script>
 </body>
 </html>
